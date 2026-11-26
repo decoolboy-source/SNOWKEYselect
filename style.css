@@ -1,0 +1,101 @@
+/* =====================================================================
+   SNOWKEYselect — phần riêng của app. Giao diện chung nằm ở nasa-ui.css.
+   App này chỉ đặt màu nhấn (cyan / băng) và vài chi tiết riêng:
+   huy hiệu hãng, thẻ thiết bị trong báo cáo, lớp phủ xem trước bản in.
+   ===================================================================== */
+
+:root {
+  --ui-accent: #0e8fa3;
+  --ui-accent-hover: #0b7a8b;
+  --ui-on-accent: #ffffff;
+  --ui-accent-text: #0b7285;
+  --ui-accent-soft: #e2f5f8;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ui-accent: #3ecbe0;
+    --ui-accent-hover: #6dd8e8;
+    --ui-on-accent: #04262c;
+    --ui-accent-text: #6fdcec;
+    --ui-accent-soft: #10292f;
+  }
+}
+
+/* Huy hiệu hãng: 2 chữ đầu tên hãng trên nền màu riêng (không dùng logo thật) */
+.brand-badge {
+  flex: none;
+  width: 44px; height: 44px;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 12px;
+  color: #ffffff;
+  font-family: var(--ui-mono); font-weight: 800; font-size: 0.8rem;
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.16);
+}
+.brand-badge.lg { width: 52px; height: 52px; font-size: 0.9rem; border-radius: 14px; }
+
+/* Khối "Thêm vào báo cáo": ô số lượng + nút trên cùng một hàng */
+.atc-row { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 10px; align-items: end; }
+.atc-row .ui-field { margin: 0; }
+
+/* Thẻ thiết bị trong báo cáo */
+.cart-list { display: flex; flex-direction: column; gap: 12px; }
+.cart-item {
+  padding: 14px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface-2);
+}
+.cart-item-head { display: flex; align-items: flex-start; gap: 12px; }
+.cart-item-no {
+  flex: none; width: 28px; height: 28px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 8px; background: var(--ui-surface); border: 1px solid var(--ui-border);
+  font-family: var(--ui-mono); font-size: 0.8rem; font-weight: 700; color: var(--ui-muted);
+}
+.cart-item-title { flex: 1; min-width: 0; }
+.cart-item-brand { font-size: 0.78rem; color: var(--ui-muted); }
+.cart-item-model { font-family: var(--ui-mono); font-weight: 700; font-size: 1rem; word-break: break-word; }
+.cart-item-req { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0 40px; }
+.cart-item-req .ui-chip { white-space: normal; }
+.cart-item-fields { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 10px; margin: 12px 0 0 40px; }
+.cart-item-fields .ui-field { margin: 0; }
+@media (max-width: 480px) {
+  .cart-item-req, .cart-item-fields { margin-left: 0; }
+}
+
+/* Lớp phủ xem trước bản in (phiếu yêu cầu báo giá) */
+.report-overlay { display: none; }
+body.printing-report .report-overlay {
+  display: block;
+  position: fixed; inset: 0; z-index: 100;
+  overflow: auto;
+  background: #e9eaec;
+  color: #000;
+}
+body.printing-report .ui-topbar,
+body.printing-report .ui-bottombar,
+body.printing-report .ui-main,
+body.printing-report .ui-foot { display: none !important; }
+.report-toolbar {
+  position: sticky; top: 0; z-index: 3;
+  display: flex; gap: 8px; justify-content: flex-end;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 10px;
+  background: #f6f6f6; border-bottom: 1px solid #ccc;
+  color-scheme: light;
+  --ui-surface: #fff; --ui-surface-2: #eee; --ui-text: #111; --ui-border-strong: #bbb;
+}
+.report-page-wrap {
+  background: #fff; box-sizing: border-box;
+  width: 210mm; max-width: 100%; min-height: 297mm;
+  margin: 16px auto; padding: 25mm 15mm 20mm 30mm;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
+}
+@media (max-width: 210mm) { .report-page-wrap { padding: 16px; min-height: 0; margin: 0; } }
+
+@media print {
+  .no-print { display: none !important; }
+  body { background: #fff; }
+  body:not(.printing-report) .report-overlay { display: none !important; }
+  body.printing-report .report-overlay { position: static; overflow: visible; background: #fff; }
+  .report-page-wrap { width: auto; min-height: 0; margin: 0; padding: 0; box-shadow: none; }
+}
