@@ -99,3 +99,6 @@ body.printing-report .ui-foot { display: none !important; }
   body.printing-report .report-overlay { position: static; overflow: visible; background: #fff; }
   .report-page-wrap { width: auto; min-height: 0; margin: 0; padding: 0; box-shadow: none; }
 }
+/* Biểu tượng app (chữ tên hãng) ở thanh đầu */
+.ui-app-icon img { width: 100%; height: 100%; display: block; border-radius: inherit; }
+.ui-app-icon:has(img) { background: none; box-shadow: none; }
