@@ -3,7 +3,7 @@
 // so returning users pick up the new version.
 // Cache Storage dùng chung cả origin decoolboy-source.github.io: chỉ xóa cache của chính app này.
 const CACHE_PREFIX = 'SNOWKEYselect-';
-const CACHE_NAME = CACHE_PREFIX + 'v2';
+const CACHE_NAME = CACHE_PREFIX + 'v3';
 const ASSETS = [
   './',
   './index.html',

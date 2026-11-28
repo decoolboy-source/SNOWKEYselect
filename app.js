@@ -5,7 +5,7 @@
 // Giao diện dùng bộ chung nasa-ui.css + icons.js (giống ECselect / MCselect).
 // ============================================================================
 
-const BUILD_VERSION = '2026-11-27.1';
+const BUILD_VERSION = '2026-11-28.1';
 
 const root = document.getElementById('app');
 
@@ -112,6 +112,13 @@ const REQ_TEMPLATES = {
     { key: 'waterInTemp', label: 'Nhiệt độ nước vào (°C)' },
     { key: 'waterOutTemp', label: 'Nhiệt độ nước ra (°C)' },
   ],
+  condenser: [
+    { key: 'loadReq', label: 'Tổng nhiệt thải yêu cầu (kW)', prefillFrom: 'load' },
+    { key: 'refrigerant', label: 'Môi chất lạnh', prefillFrom: 'refrigerant' },
+    { key: 'condTemp', label: 'Nhiệt độ ngưng tụ (°C)', prefillFrom: 'condTemp' },
+    { key: 'wetBulb', label: 'Nhiệt độ bầu ướt (°C)', prefillFrom: 'wetBulb' },
+    { key: 'corrLoad', label: 'Nhiệt thải hiệu chỉnh (kW)', prefillFrom: 'corrLoad' },
+  ],
   phe: [
     { key: 'areaReq', label: 'Diện tích trao đổi nhiệt yêu cầu (m²)', prefillFrom: 'capacity' },
     { key: 'flowSide1', label: 'Lưu lượng phía 1 (m³/h)' },
@@ -166,12 +173,13 @@ const KIND_INFO = {
   ice:     { icon: 'snowflake', label: 'Đá vảy' },
   chiller: { icon: 'droplets',  label: 'Chiller màng rơi' },
   phe:     { icon: 'layers',    label: 'Trao đổi nhiệt tấm' },
+  condenser: { icon: 'fan',     label: 'Dàn ngưng bay hơi' },
 };
 function kindChip(line) {
   const k = KIND_INFO[line.reqTemplate];
   return k ? `<span class="ui-chip">${uiIcon(k.icon)}${k.label}</span>` : '';
 }
-function lineCount(l) { return l.kind === 'capacity' ? l.models.length : l.families.length; }
+function lineCount(l) { return l.models ? l.models.length : l.families.length; }
 
 // ---------------------------------------------------------------------------
 // Khối "Thêm vào báo cáo" (dùng ở mọi dòng sản phẩm)
@@ -348,7 +356,7 @@ function renderSingleBrandHome(brand) {
 }
 function lineCardsHtml(brand) {
   return brand.productLines.map(l => {
-    const unit = l.kind === 'capacity' ? 'model' : 'dòng máy';
+    const unit = l.models ? 'model' : 'dòng máy';
     return `
       <button type="button" class="ui-card" data-line="${l.id}">
         <div class="ui-card-body">
@@ -364,7 +372,7 @@ function renderBrand() {
   if (DATABASE.brands.length === 1) { state = { view: 'home' }; return renderHome(); }
   const brand = findBrand(state.brandId);
   const cards = brand.productLines.map(l => {
-    const unit = l.kind === 'capacity' ? 'model' : 'dòng máy';
+    const unit = l.models ? 'model' : 'dòng máy';
     return `
       <button type="button" class="ui-card" data-line="${l.id}">
         <div class="ui-card-body">
@@ -391,6 +399,7 @@ function renderLine() {
   const line = findLine(brand, state.lineId);
   if (line.kind === 'capacity') renderCapacityLine(brand, line);
   else if (line.kind === 'generator') renderGeneratorLine(brand, line);
+  else if (line.kind === 'condenser') renderCondenserLine(brand, line);
 }
 
 // --- capacity-based product line (direct table lookup) ---------------------
@@ -505,6 +514,196 @@ function renderModelTable(brand, line, highlightModel) {
       if (window.innerWidth < 1024) document.getElementById('resultBox').scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
   });
+}
+
+// --- Dàn ngưng bay hơi (kind "condenser") -----------------------------------
+// Chọn model theo nhiệt thải; dòng có correctionTables thì nhân hệ số hiệu chỉnh
+// (nội suy 2 chiều theo nhiệt độ ngưng tụ / bầu ướt) như các app dàn ngưng khác.
+// PC: cột trái nhập điều kiện + kết quả + thêm vào báo cáo; cột phải bảng model + ghi chú.
+
+// table = { wetBulb: [...], rows: [{ condTemp, values: [...] }] } — trả null nếu ngoài bảng hoặc rơi vào ô "–".
+function interpolate2D(table, condTemp, wetBulb) {
+  const cts = table.rows.map(r => r.condTemp), wbs = table.wetBulb;
+  if (condTemp < cts[0] || condTemp > cts[cts.length - 1]) return null;
+  if (wetBulb < wbs[0] || wetBulb > wbs[wbs.length - 1]) return null;
+  const bracket = (arr, v) => {
+    const i = arr.indexOf(v);
+    if (i !== -1) return [i, i];
+    for (let k = 0; k < arr.length - 1; k++) if (arr[k] <= v && v <= arr[k + 1]) return [k, k + 1];
+    return null;
+  };
+  const [r0, r1] = bracket(cts, condTemp), [w0, w1] = bracket(wbs, wetBulb);
+  const v00 = table.rows[r0].values[w0], v01 = table.rows[r0].values[w1];
+  const v10 = table.rows[r1].values[w0], v11 = table.rows[r1].values[w1];
+  if ([v00, v01, v10, v11].some(v => v == null)) return null;
+  const tc = cts[r1] === cts[r0] ? 0 : (condTemp - cts[r0]) / (cts[r1] - cts[r0]);
+  const tw = wbs[w1] === wbs[w0] ? 0 : (wetBulb - wbs[w0]) / (wbs[w1] - wbs[w0]);
+  const top = v00 + (v01 - v00) * tw, bot = v10 + (v11 - v10) * tw;
+  return { value: top + (bot - top) * tc, corners: { ct0: cts[r0], ct1: cts[r1], wb0: wbs[w0], wb1: wbs[w1], v00, v01, v10, v11 } };
+}
+
+// Số thập phân dấu phẩy; chuỗi in từ catalogue (vd. "4.5/6.0", "4.0 + 3.0") cũng đổi dấu chấm.
+function fmtCondNum(v) { return v == null || v === '' ? '—' : String(v).replace(/\./g, ','); }
+
+function condenserFanText(m) {
+  // Quạt khác cỡ (SEC): lưu lượng/công suất từng quạt ghi dạng chuỗi "a + b + c".
+  if (typeof m.fanAirFlow === 'string') return `${m.fanQty} quạt: ${fmtCondNum(m.fanAirFlow)} m³/h; ${fmtCondNum(m.fanPower)} kW`;
+  return `${m.fanQty} quạt × ${fmtCondNum(m.fanAirFlow)} m³/h, ${fmtCondNum(m.fanPower)} kW`;
+}
+function condenserPumpText(m) {
+  return `${m.pumpQty} bơm × ${fmtCondNum(m.pumpFlow)} m³/h, ${fmtCondNum(m.pumpPower)} kW`;
+}
+
+// Cặp [nhãn, giá trị] đưa vào giỏ báo cáo và phiếu xuất.
+function condenserPairs(line, m) {
+  const pairs = [
+    ['Nhiệt thải định mức (kW)', m.heatRejection],
+    ['Quạt', condenserFanText(m)],
+    ['Bơm tuần hoàn', condenserPumpText(m)],
+  ];
+  if (m.pipeDN) pairs.push(['Ống môi chất vào/ra', m.pipeDN]);
+  if (m.ammonia != null) pairs.push(['Lượng nạp NH3 (kg)', m.ammonia]);
+  if (m.waterUsage != null) pairs.push(['Lượng nước tiêu hao (L/h)', fmtCondNum(m.waterUsage)]);
+  pairs.push(['Trọng lượng tịnh / vận hành (kg)', `${m.shipWeight} / ${m.operWeight}`]);
+  pairs.push(['Kích thước L×W×H (mm)', `${m.A}×${m.B}×${m.H}`]);
+  return pairs;
+}
+
+function renderCondenserLine(brand, line) {
+  const hasCorr = !!line.correctionTables;
+  const num = (id, ph, step) => `<input class="ui-input" type="number" inputmode="decimal" id="${id}" step="${step || 'any'}" placeholder="${ph}" />`;
+  const refOpts = hasCorr ? Object.keys(line.correctionTables) : ['R717', 'R22', 'R134a', 'R507A'];
+  const finder = `
+    ${field('Môi chất lạnh', `<select id="condRef" class="ui-select">${refOpts.map(k => `<option value="${attr(k)}">${esc(k)}</option>`).join('')}</select>`)}
+    ${field('Tổng nhiệt thải yêu cầu (kW)', num('condLoad', '900', '1'))}
+    ${hasCorr ? `
+      <div class="atc-row">
+        ${field('Nhiệt độ ngưng tụ (°C)', num('condTemp', '35', '0.1'))}
+        ${field('Nhiệt độ bầu ướt (°C)', num('condWb', '27', '0.1'))}
+      </div>` : `<p class="ui-muted ui-small" style="margin:0 0 12px">Dòng này không có bảng hệ số hiệu chỉnh trong catalogue — nhập nhiệt thải đã hiệu chỉnh theo điều kiện thiết kế.</p>`}
+    <button type="button" id="condFindBtn" class="ui-btn ui-btn-primary ui-btn-block">${uiIcon('calculator')}Tìm model</button>
+    <div id="resultBox"></div>`;
+
+  const corrHtml = hasCorr ? Object.entries(line.correctionTables).map(([ref, t]) => `
+      <p class="ui-label" style="margin:12px 0 6px;color:var(--ui-text)">${esc(ref)} — hàng: nhiệt độ ngưng tụ (°C), cột: bầu ướt (°C)</p>
+      <div class="ui-table-wrap"><table class="ui-table ui-table-data ui-table-sticky-first">
+        <thead><tr><th>t<sub>k</sub> \\ t<sub>ư</sub></th>${t.wetBulb.map(w => `<th class="ui-num">${w}</th>`).join('')}</tr></thead>
+        <tbody>${t.rows.map(r => `<tr><td>${r.condTemp}</td>${r.values.map(v => `<td class="ui-num">${v == null ? '–' : v.toFixed(2).replace('.', ',')}</td>`).join('')}</tr>`).join('')}</tbody>
+      </table></div>`).join('') : '';
+
+  root.innerHTML = `
+    ${pageHead({ back: DATABASE.brands.length === 1 ? 'Trang chủ' : brand.name, badge: brandBadge(brand, 'lg'), title: esc(line.name), sub: `${esc(brand.fullName)} ${kindChip(line)}` })}
+    <div class="ui-split">
+      <aside class="ui-aside ui-stack">
+        <div class="ui-panel ui-panel-accent">
+          ${sectionTitle('search', 'Chọn dàn ngưng theo nhiệt thải')}
+          ${finder}
+        </div>
+        <div class="ui-panel">
+          ${sectionTitle('list-checks', 'Trình tự chọn')}
+          <ol class="ui-list">${line.selectionProcedure.map(l => `<li>${esc(l)}</li>`).join('')}</ol>
+          ${line.ratingCondition ? `<p class="ui-small ui-muted" style="margin:8px 0 0">Điều kiện định mức: ${esc(line.ratingCondition)}</p>` : ''}
+        </div>
+      </aside>
+      <section class="ui-stack">
+        ${line.note ? alertBox('info', esc(line.note)) : ''}
+        <div class="ui-panel">
+          ${sectionTitle('list', 'Toàn bộ bảng thông số', line.models.length)}
+          <p class="ui-muted ui-small" style="margin:-6px 0 12px">Bấm vào một dòng để chọn model đó. ${esc(line.fanNote || '')}</p>
+          <div class="ui-table-wrap" id="tableWrap"></div>
+        </div>
+        ${hasCorr ? `<div class="ui-panel">${sectionTitle('thermometer', 'Bảng hệ số hiệu chỉnh nhiệt thải')}${corrHtml}</div>` : ''}
+        <div class="ui-panel">
+          ${sectionTitle('book-open', 'Ghi chú catalogue')}
+          <ul class="ui-list">${line.notes.map(l => `<li>${esc(l)}</li>`).join('')}</ul>
+        </div>
+      </section>
+    </div>`;
+
+  wireBack();
+  document.getElementById('condFindBtn').addEventListener('click', () => doCondenserFind(brand, line));
+  root.querySelectorAll('#condLoad, #condTemp, #condWb').forEach(el =>
+    el.addEventListener('keydown', e => { if (e.key === 'Enter') doCondenserFind(brand, line); }));
+  renderCondenserTable(brand, line, null);
+}
+
+function renderCondenserTable(brand, line, highlightModel) {
+  const wrap = document.getElementById('tableWrap');
+  const hasWater = line.models.some(m => m.waterUsage != null);
+  wrap.innerHTML = `
+    <table class="ui-table ui-table-data ui-table-sticky-first">
+      <thead><tr><th>Model</th><th class="ui-num">Nhiệt thải (kW)</th><th>Quạt</th><th>Bơm</th>
+        <th class="ui-num">NH3 (kg)</th>${hasWater ? '<th class="ui-num">Nước (L/h)</th>' : ''}
+        <th>L×W×H (mm)</th><th class="ui-num">KL tịnh (kg)</th><th class="ui-num">KL vận hành (kg)</th></tr></thead>
+      <tbody>${line.models.map((m, i) => `
+        <tr class="ui-row-link${m.model === highlightModel ? ' ui-row-hit' : ''}" data-idx="${i}">
+          <td>${esc(m.model)}</td><td class="ui-num">${m.heatRejection}</td>
+          <td>${condenserFanText(m)}</td><td>${condenserPumpText(m)}</td>
+          <td class="ui-num">${esc(m.ammonia)}</td>${hasWater ? `<td class="ui-num">${fmtCondNum(m.waterUsage)}</td>` : ''}
+          <td>${m.A}×${m.B}×${m.H}</td><td class="ui-num">${m.shipWeight}</td><td class="ui-num">${m.operWeight}</td>
+        </tr>`).join('')}</tbody>
+    </table>`;
+  wrap.querySelectorAll('tr[data-idx]').forEach(tr => {
+    tr.addEventListener('click', () => {
+      showCondenserResult(brand, line, line.models[parseInt(tr.dataset.idx, 10)], { refrigerant: document.getElementById('condRef').value }, 'Model đã chọn', '');
+      if (window.innerWidth < 1024) document.getElementById('resultBox').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  });
+}
+
+function showCondenserResult(brand, line, m, prefill, label, calcHtml) {
+  const pairs = condenserPairs(line, m);
+  document.getElementById('resultBox').innerHTML = `
+    ${calcHtml || ''}
+    ${alertBox('ok', `
+      <div class="ui-result-label">${label}</div>
+      <div class="ui-result-model">${esc(m.model)}</div>
+      ${pairs.map(([k, v]) => `<div>${esc(k)}: <strong>${esc(v)}</strong></div>`).join('')}`)}
+    ${renderAddToCartBlock(brand, line, m.model, pairs, prefill)}`;
+  renderCondenserTable(brand, line, m.model);
+}
+
+function doCondenserFind(brand, line) {
+  const resultBox = document.getElementById('resultBox');
+  const ref = document.getElementById('condRef').value;
+  const load = parseFloat(document.getElementById('condLoad').value);
+  if (!(load > 0)) { resultBox.innerHTML = ''; renderCondenserTable(brand, line, null); return; }
+
+  let corrected = load, calcHtml = '';
+  const prefill = { load: `${load} kW`, refrigerant: ref };
+  if (line.correctionTables) {
+    const ct = parseFloat(document.getElementById('condTemp').value);
+    const wb = parseFloat(document.getElementById('condWb').value);
+    if (isNaN(ct) || isNaN(wb)) {
+      resultBox.innerHTML = alertBox('warn', 'Nhập nhiệt độ ngưng tụ và nhiệt độ bầu ướt để tra hệ số hiệu chỉnh.');
+      renderCondenserTable(brand, line, null);
+      return;
+    }
+    const t = line.correctionTables[ref];
+    const ip = interpolate2D(t, ct, wb);
+    if (!ip) {
+      resultBox.innerHTML = alertBox('warn', `Điều kiện nằm ngoài bảng hiệu chỉnh ${esc(ref)} (ngưng tụ ${t.rows[0].condTemp}–${t.rows[t.rows.length - 1].condTemp} °C, bầu ướt ${t.wetBulb[0]}–${t.wetBulb[t.wetBulb.length - 1]} °C, ô “–” là ngoài phạm vi làm việc).`);
+      renderCondenserTable(brand, line, null);
+      return;
+    }
+    corrected = load * ip.value;
+    const c = ip.corners;
+    calcHtml = alertBox('info', `
+      <div>Hệ số hiệu chỉnh: <strong>${ip.value.toFixed(3)}</strong></div>
+      <div>Nhiệt thải hiệu chỉnh: <strong>${corrected.toFixed(1)} kW</strong> (${load} × ${ip.value.toFixed(3)})</div>
+      <div class="ui-tiny ui-mono" style="margin-top:4px;opacity:.8">Ô tra: (${c.ct0};${c.wb0})=${c.v00} · (${c.ct0};${c.wb1})=${c.v01} · (${c.ct1};${c.wb0})=${c.v10} · (${c.ct1};${c.wb1})=${c.v11}</div>`);
+    Object.assign(prefill, { condTemp: ct, wetBulb: wb, corrLoad: `${fmtCondNum(corrected.toFixed(1))} kW (hệ số ${fmtCondNum(ip.value.toFixed(3))})` });
+  }
+
+  const sorted = [...line.models].sort((a, b) => a.heatRejection - b.heatRejection);
+  const fit = sorted.find(m => m.heatRejection >= corrected);
+  if (!fit) {
+    const big = sorted[sorted.length - 1];
+    resultBox.innerHTML = calcHtml + alertBox('warn', `Không có model nào đủ lớn. Model lớn nhất: <strong>${esc(big.model)}</strong> (${big.heatRejection} kW) — xem xét ghép nhiều dàn.`);
+    renderCondenserTable(brand, line, null);
+    return;
+  }
+  showCondenserResult(brand, line, fit, prefill, 'Model phù hợp', calcHtml);
 }
 
 // --- GENEGLACE generator product line ---------------------------------------

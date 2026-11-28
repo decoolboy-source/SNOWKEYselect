@@ -1,7 +1,7 @@
 {
   "name": "Thiết bị Snowkey",
   "short_name": "Snowkey select",
-  "description": "Thiết bị Snowkey: Đá vảy · Silo trữ đá · Vận chuyển · Cân đá — tra cứu offline",
+  "description": "Thiết bị Snowkey: Đá vảy · Silo · Vận chuyển · Cân đá · Dàn ngưng — tra cứu offline",
   "id": "./",
   "start_url": "./",
   "scope": "./",
